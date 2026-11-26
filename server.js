@@ -101,12 +101,61 @@ app.get('/auth', async (req, res) => {
     }
 });
 
-// Bioauth status endpoint
-// Bioauth status endpoint
+// Function to query local node sync status via RPC (127.0.0.1:9944)
+async function getSyncStatus() {
+    try {
+        const [healthRes, syncRes] = await Promise.all([
+            axios.post('http://127.0.0.1:9944', {
+                jsonrpc: '2.0',
+                method: 'system_health',
+                params: [],
+                id: 1
+            }, { timeout: 4000 }),
+            axios.post('http://127.0.0.1:9944', {
+                jsonrpc: '2.0',
+                method: 'system_syncState',
+                params: [],
+                id: 2
+            }, { timeout: 4000 })
+        ]);
+
+        const isSyncing = Boolean(healthRes.data?.result?.isSyncing);
+        const currentBlock = Number(syncRes.data?.result?.currentBlock ?? 0);
+        const highestBlock = Number(syncRes.data?.result?.highestBlock ?? currentBlock);
+        const percentage = highestBlock > 0 ? Math.min(100, (currentBlock / highestBlock) * 100) : 100;
+
+        return {
+            is_syncing: isSyncing,
+            current_block: currentBlock,
+            highest_block: highestBlock,
+            percentage: Number(percentage.toFixed(2))
+        };
+    } catch {
+        return null;
+    }
+}
+
+// Local node sync status endpoint
+app.get('/sync', async (req, res) => {
+    const sync = await getSyncStatus();
+    if (!sync) {
+        return res.status(503).json({
+            success: false,
+            sync: null,
+            message: 'Node RPC lokal (9944) tidak merespons'
+        });
+    }
+    res.json({ success: true, sync });
+});
+
+// Bioauth status endpoint (includes sync & auth link for backward compatibility)
 app.get('/cek', async (req, res) => {
     try {
         let statusResponse;
-        const authUrlResult = await getAuthUrl();
+        const [authUrlResult, syncStatus] = await Promise.all([
+            getAuthUrl(),
+            getSyncStatus()
+        ]);
 
         try {
             statusResponse = await axios.post('http://127.0.0.1:9944', {
@@ -129,6 +178,7 @@ app.get('/cek', async (req, res) => {
                         formatted: "⚠️ Server tidak merespons - Layanan Bioauth mungkin mati"
                     }
                 },
+                sync: syncStatus,
                 auth: authUrlResult
             });
             return;
@@ -143,6 +193,7 @@ app.get('/cek', async (req, res) => {
                         formatted: "⚠️ Respons server tidak valid - Silakan coba reset"
                     }
                 },
+                sync: syncStatus,
                 auth: authUrlResult
             });
             return;
@@ -157,6 +208,7 @@ app.get('/cek', async (req, res) => {
                         formatted: "Status Inactive - Silakan Autentikasi"
                     }
                 },
+                sync: syncStatus,
                 auth: authUrlResult
             });
             return;
@@ -179,6 +231,7 @@ app.get('/cek', async (req, res) => {
                     formatted: `${hours} jam ${minutes} menit`
                 }
             },
+            sync: syncStatus,
             auth: authUrlResult
         });
     } catch (error) {
@@ -373,7 +426,7 @@ app.get('/', (req, res) => {
 });
 
 // Start server
-app.listen(port, '0.0.0.0', () => {
+const server = app.listen(port, '0.0.0.0', () => {
     console.log(`Server running at http://0.0.0.0:${port}`);
 });
 
